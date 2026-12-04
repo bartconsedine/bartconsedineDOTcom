@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import React from 'react';
 import * as presentation from '../src/lib/workspace-presentation.js';
+import { createUiRuntime } from './helpers/ui-runtime.js';
 import {loginReturn} from '../src/lib/login-return.js';
 import { renderToStaticMarkup } from 'react-dom/server';
 
@@ -24,6 +25,7 @@ function component(path, mocks = {}) {
     if (id in mocks) return mocks[id];
     if (id === 'next/link') return Link;
     if (id === 'react') return React;
+    if (id === '@/components/motion-control') return component('components/motion-control.js');
     if (id === '@/lib/workspace-presentation') return presentation;
     if (id === './workspace-icon' || id === '@/components/workspace-icon') return component('components/workspace-icon.js');
     if (id === '@/components/workspace-home') return component('components/workspace-home.js');
@@ -85,4 +87,31 @@ test('Google sign-in keeps enabled, pending and unconfigured states with clean l
   assert.match(cleanMarkup(React.createElement(Form, { configured: false })), /disabled=""/);
   const Login = component('app/login/page.js', { '@/lib/auth': auth, '@/lib/auth-config': { authConfig: () => ({}) }, '@/lib/login-return': {loginReturn}, '@/lib/admin-qr/api': {qrEnabled:()=>false}, './login-form': Form, 'next/navigation': { redirect: () => { throw new Error('redirect'); } } });
   assert.match(cleanMarkup(await Login({ searchParams: Promise.resolve({ state: 'signedout' }) })), /href="\/">Back to the public site<\/a>/);
+});
+
+test('homepage keeps semantic content and an accessible motion control in server output', () => {
+  const Home = component('app/page.js', { '@/components/work-grid': () => null });
+  const html = renderToStaticMarkup(React.createElement(Home));
+  assert.match(html, /id="intro-title">Bart /);
+  for (const id of ['main', 'about', 'work', 'contact']) assert.ok(html.includes(`id="${id}"`));
+  assert.match(html, /alt="Bart Consedine"/);
+  assert.match(html, /type="button" aria-pressed="false">Pause motion<\/button>/);
+});
+
+test('motion control toggles its accessible state and the enclosing portfolio only', () => {
+  const runtime = createUiRuntime();
+  const Motion = component('components/motion-control.js', { react: runtime.hooks });
+  const portfolio = { dataset: {} };
+  const event = { currentTarget: { closest: selector => { assert.equal(selector, '.portfolio'); return portfolio; } } };
+  let button = runtime.render(Motion);
+  assert.equal(button.props['aria-pressed'], false);
+  button.props.onClick(event);
+  button = runtime.render(Motion);
+  assert.equal(button.props['aria-pressed'], true);
+  assert.equal(button.props.children, 'Resume motion');
+  assert.equal(portfolio.dataset.motion, 'paused');
+  button.props.onClick(event);
+  button = runtime.render(Motion);
+  assert.equal(button.props['aria-pressed'], false);
+  assert.equal(portfolio.dataset.motion, 'playing');
 });
